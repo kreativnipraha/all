@@ -753,10 +753,60 @@
     const json_KREP_KOMPAS              = resolveGlobal('json_KREP_KOMPAS');
 
     // ─── VLTAVA STATS ────────────────────────────────────────────────────────────
+    // Zdrojová data (KREP_VLTAVA_SPOLUPRACE_*.js) se NEMĚNÍ: jeden řádek = jeden subjekt v jednom ročníku (ROK).
+    // Nový ročník = přidat řádky s novým ROK. Tady se z nich dopočítají unikátní subjekty za všechny ročníky.
+
+    // Jediná věc, která se doplňuje ručně: počet návštěvníků festivalu v daném ročníku.
+    // V panelu se vždy zobrazí hodnota za NEJNOVĚJŠÍ ročník v datech (pokud pro něj není vyplněna, řádek se skryje).
+    const VLTAVA_VISITORS = {
+        2025: '10 000+',
+        2026: '20 000+',
+    };
+
+    // Volitelné aliasy: stejná organizace zapsaná pod různými názvy → počítá se jednou.
+    // Klíč = název z dat, hodnota = jednotný název. (Zatím prázdné, např. 'Umění pro město GHMP': 'Galerie hlavního města Prahy')
+    const VLTAVA_ALIASES = {};
+
+    const vltavaNormKey = (name) => {
+        const n = String(VLTAVA_ALIASES[name] ?? name ?? '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        return n;
+    };
+
     const vltavaFeatures = (json_KREP_VLTAVA_SPOLUPRACE_5.features || []);
-    const vltavaTotalCount = vltavaFeatures.length;
-    const vltavaZastitaCount = vltavaFeatures.filter(f => (f.properties.ROLE || '').trim() === 'Záštita').length;
-    const vltavaPartnerCount = vltavaFeatures.filter(f => (f.properties.ROLE || '').trim() === 'Partner').length;
+    const vltavaYears = [...new Set(vltavaFeatures.map(f => Math.round(f.properties.ROK)).filter(Boolean))].sort((a, b) => a - b);
+    const vltavaYear = vltavaYears.length ? vltavaYears[vltavaYears.length - 1] : null;   // nejnovější ročník
+
+    // Unikátní subjekty: klíč = normalizovaný název. Při opakování se použije řádek z nejnovějšího ročníku;
+    // role Záštita má přednost před Partnerem (subjekt se nikdy nepočítá dvakrát).
+    const _vltavaUnique = new Map();
+    vltavaFeatures.forEach(f => {
+        const key = vltavaNormKey(f.properties.SUBJEKT);
+        if (!key) return;
+        const rok = Math.round(f.properties.ROK) || 0;
+        const isZastita = (f.properties.ROLE || '').trim() === 'Záštita';
+        const prev = _vltavaUnique.get(key);
+        if (!prev) {
+            _vltavaUnique.set(key, { feature: f, rok, zastita: isZastita, years: new Set([rok]) });
+        } else {
+            prev.years.add(rok);
+            prev.zastita = prev.zastita || isZastita;
+            if (rok >= prev.rok) { prev.feature = f; prev.rok = rok; }
+        }
+    });
+    const vltavaUniqueList      = [..._vltavaUnique.values()];
+    const vltavaUniqueFeatures  = vltavaUniqueList.map(u => u.feature);
+    const vltavaZastitaCount    = vltavaUniqueList.filter(u => u.zastita).length;
+    const vltavaPartnerCount    = vltavaUniqueList.filter(u => !u.zastita).length;
+    const vltavaTotalCount      = vltavaUniqueList.length;
+    const vltavaVisitors        = vltavaYear ? (VLTAVA_VISITORS[vltavaYear] || '') : '';
+
+    const vltavaYearsText = vltavaYears.length > 1
+        ? vltavaYears.slice(0, -1).join(', ') + ' a ' + vltavaYears[vltavaYears.length - 1]
+        : String(vltavaYears[0] ?? '');
+    const _ordinalAdv = { 2: 'podruhé', 3: 'potřetí', 4: 'počtvrté', 5: 'popáté' };
+    const vltavaOrdinal = vltavaYears.length > 1 ? (_ordinalAdv[vltavaYears.length] || `již v ${vltavaYears.length}. ročníku`) : '';
 
     // ─── COMPUTE STATS FROM DATA ─────────────────────────────────────────────────
 
@@ -771,12 +821,16 @@
     });
     const zidleFeatures = Object.values(_zidleGrid);
     const zidleLocCount = _zidleRaw.length;
+    const zidleMaxYear = Math.max(new Date().getFullYear(), ..._zidleRaw.map(f => Number(f.properties.YEAR) || 0));
 
     const mcFeatures = json_FINALCONSOLIDATEDMC_8.features;
     const mcDistrictCount = mcFeatures.filter(f => f.properties.zidle_flag == 1).length;
 
     const mistoFeatures = json_KREP_TOJEMOJEMISTO_2.features;
     const mistoCount = mistoFeatures.length;
+    const mistoYears = [...new Set(mistoFeatures.map(f => Math.round(f.properties.ROK)).filter(Boolean))].sort((a, b) => a - b);
+    const mistoYear = mistoYears.length ? mistoYears[mistoYears.length - 1] : null;
+    const mistoYearCount = mistoFeatures.filter(f => Math.round(f.properties.ROK) === mistoYear).length;
 
     const plackyFeatures = json_KREP_PLACKY_3.features;
     const plackyCount = plackyFeatures.length;
@@ -799,7 +853,7 @@
             url: "https://www.kreativnipraha.eu/cs/projekty/verejny-prostor/prazske-zidle-a-stolky",
             desc: "Zabydlujeme veřejný prostor v Praze praktickými židlemi a stolky již 11 let! Černý mobiliář s červeným logem Prahy najdete po celém městě. Oživuje náměstí, náplavky, ulice, parky, vnitrobloky či prostory před veřejnými budovami.",
             kpis: [
-                { l: "Realizovaných zápůjček 2018–2026", v: "700+" },
+                { l: `Realizovaných zápůjček 2018–${zidleMaxYear}`, v: "700+" },
                 { l: "Různých lokalit", v: String(zidleLocCount) },
                 { l: "Městských částí", v: String(mcDistrictCount) }
             ]
@@ -811,8 +865,8 @@
             url: "https://www.kreativnipraha.eu/cs/projekty/verejny-prostor/to-je-moje-misto",
             desc: "Cílem projektu je oživit veřejný prostor prostřednictvím spolupráce různých sociálních skupin a kreativních intervencí. Výzva podporuje komunitní a umělecké projekty, které posilují lokální identitu, podporují zapojení obyvatel a přinášejí nové perspektivy na využití veřejného prostoru.",
             kpis: [
-                { l: "Realizovaných projektů (2025)", v: String(mistoCount) },
-                { l: "", v: "" },
+                { l: mistoYears.length > 1 ? `Realizovaných projektů (${mistoYears[0]}–${mistoYear})` : `Realizovaných projektů${mistoYear ? ' (' + mistoYear + ')' : ''}`, v: String(mistoCount) },
+                { l: mistoYears.length > 1 ? `Z toho v roce ${mistoYear}` : "", v: mistoYears.length > 1 ? String(mistoYearCount) : "" },
                 { l: "", v: "" },
             ]
         },
@@ -845,11 +899,14 @@
             bg: "var(--color-river)", fg: "var(--color-core)", marker: "#7FD8F7",
             pill: "Festival",
             url: "https://www.kreativnipraha.eu/cs/projekty/verejny-prostor/poznej-vltavu",
-            desc: "Poznej Vltavu je první městský festival svého druhu, který spojil kulturu, ekologii, vzdělávání i sport a otevřel Vltavu lidem napříč generacemi. Nepřístupná místa otevřela své brány 28.09.2025.",
+            desc: "Poznej Vltavu je městský festival, který spojuje kulturu, ekologii, vzdělávání i sport a otevírá Vltavu lidem napříč generacemi." +
+                  (vltavaYears.length > 1
+                      ? ` Nepřístupná místa otevírají své brány už ${vltavaOrdinal} – festival se konal v letech ${vltavaYearsText}. Čísla partnerů a zaštiťujících organizací platí za všechny ročníky dohromady a každého z nich počítáme jen jednou, i když se zapojil opakovaně.`
+                      : (vltavaYear ? ` Nepřístupná místa otevřela své brány v roce ${vltavaYear}.` : '')),
             kpis: [
-                { l: "Počet návštěvníků", v: "10 000+" },
-                { l: "Spolupracujících organizací", v: String(vltavaTotalCount) },
-                { l: "Z toho zaštiťujících", v: String(vltavaZastitaCount) },
+                { l: vltavaVisitors ? `Návštěvníků festivalu (${vltavaYear})` : '', v: vltavaVisitors },
+                { l: vltavaYears.length > 1 ? "Unikátních partnerů (všechny ročníky)" : "Partnerů", v: String(vltavaPartnerCount) },
+                { l: vltavaYears.length > 1 ? "Zaštiťujících organizací (všechny ročníky)" : "Zaštiťujících organizací", v: String(vltavaZastitaCount) },
             ]
         },
         "kompas": {
@@ -1302,7 +1359,7 @@
         'placky'
     );
     renderPartnerDots(
-        (json_KREP_VLTAVA_SPOLUPRACE_5.features || []).filter(f => f.geometry),
+        vltavaUniqueFeatures.filter(f => f.geometry),   # každý subjekt jen jednou (nejnovější ročník)
         'river'
     );
 
